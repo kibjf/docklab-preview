@@ -25,7 +25,7 @@ body.headMode #retry{display:none}
 @media(max-height:340px){body{padding:4px;gap:3px}button,header button{padding:5px}#info{font-size:11px}}
 #headBar,#meter{display:none}
 body.headMode #headBar{display:flex}
-body.headMode #presets,body.headMode header button:not(#headBtn){display:none}
+body.headMode #presets,body.headMode header .lensButton{display:none}
 body.headMode #stage{pointer-events:none}
 body.headMode #meter{display:block;position:relative;height:16px;margin:0 12px;background:linear-gradient(90deg,#224755 49.7%,#fff 50%,#224755 50.3%);border-radius:10px}
 #dot{position:absolute;top:1px;left:50%;width:14px;height:14px;border-radius:50%;background:#83ebcf;transform:translateX(-50%)}
@@ -34,8 +34,10 @@ body.headMode #meter{display:block;position:relative;height:16px;margin:0 12px;b
 #arm[data-armed=true]{background:#b42535;color:white}
 button:disabled{opacity:.45}
 body.headMode #info{min-height:36px}
+#faceSize{display:none}
+body.headMode #faceSize{display:block}
 </style>
-<header><strong>雙鏡頭</strong><button id="headBtn">頭動</button><button id="rearBtn">後鏡頭</button><button id="frontBtn">前鏡頭</button></header>
+<header><strong>雙鏡頭</strong><button id="faceSize">放大臉部</button><button id="headBtn">頭動</button><button class="lensButton" id="rearBtn">後鏡頭</button><button class="lensButton" id="frontBtn">前鏡頭</button></header>
 <div id="stage">
  <span>選擇鏡頭來預覽</span>
  <div class="lens" id="rear">後鏡頭<i></i></div>
@@ -208,6 +210,15 @@ function showHead(state){
     '右側':'向自己的右側轉頭約 20°，保持不動',
     '完成':state.armed?(state.aim?'先回正，再左右轉頭瞄準。回正時鏡頭回到起始角度。':'請更新 DockLab 以使用連續瞄準。'):'已校正 · 左右轉頭測試光點。確認方向後可啟用頭控。'
   }
+  if(state.nose){
+    Object.assign(instructions,{
+      '開始校正':'黃點是鼻尖，請正對前鏡頭再開始校正。',
+      '中央':'正對手機，保持鼻尖在中央。',
+      '左側':'把頭向左平移一小段，讓黃點離開中心線後停穩。',
+      '右側':'把頭移到中心線右側，保持鼻尖位置穩定。',
+      '完成':state.armed?'鼻尖移回虛線，鏡頭回正。左右平移即可瞄準。':'試著左右移動鼻尖，確認光點方向後再啟用頭控。'
+    })
+  }
   const pct=Math.round(100*state.progress)
   if(Date.now()>feedbackUntil){
     info.textContent=state.error || (!state.detected?'請讓一張臉完整入鏡':instructions[state.stage]+(pct?' · '+pct+'%':''))
@@ -222,6 +233,14 @@ function showHead(state){
   $('arm').textContent=state.armed?'停止頭控':'啟用頭控'
   $('arm').disabled=!state.armed && (!ready || !state.detected)
 }
+function faceSize(large){
+  boxes[1]=large ? [.36,.07,.63,.92] : [...layouts.pip[1]]
+  $('faceSize').textContent=large?'縮小臉部':'放大臉部'
+  $('faceSize').setAttribute('aria-pressed',large)
+  topLens='front'
+  render()
+}
+$('faceSize').onclick=()=>faceSize($('faceSize').textContent==='放大臉部')
 function leaveHead(){
   epoch++
   inHead=false
@@ -229,7 +248,7 @@ function leaveHead(){
   document.body.classList.remove('headMode')
   $('headBtn').textContent='頭動'
   $('headBtn').setAttribute('aria-pressed',false)
-  hint();schedule()
+  preset('pip');hint();schedule()
 }
 async function pollHead(id){
   if(id!==epoch || !inHead) return
@@ -259,6 +278,7 @@ $('headBtn').onclick=async()=>{
     $('headBtn').setAttribute('aria-pressed',true)
     on.rear=true
     preset('pip')
+    faceSize(false)
     showHead(state)
     pollHead(++epoch)
   }catch(e){info.textContent=e.message}
