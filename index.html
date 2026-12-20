@@ -12,7 +12,7 @@ button{flex:1;font:600 14px system-ui;color:#d5e4eb;background:#203541;border:1p
 button:active{opacity:.7}
 header button{flex:none;padding:8px 13px}
 button[aria-pressed=true]{background:#83ebcf;color:#0a3229}
-#stage{flex:1;position:relative;overflow:hidden;touch-action:none;border-radius:14px;background:radial-gradient(#2d4754 1px,transparent 1px) 0 0/16px 16px,#081218;display:grid;place-items:center;color:#8ca6b1}
+#stage{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;border-radius:14px;background:radial-gradient(#2d4754 1px,transparent 1px) 0 0/16px 16px,#081218;display:grid;place-items:center;color:#8ca6b1}
 .lens{position:absolute;cursor:move;border:1px solid #4c6978;border-radius:12px;background:#142b37;color:#b9d4e0;display:grid;place-items:center}
 .lens[data-active=true]{border-color:#83ebcf;box-shadow:inset 0 0 0 1px #83ebcf}
 .lens[hidden]{display:none}
@@ -36,16 +36,19 @@ button:disabled{opacity:.45}
 body.headMode #info{min-height:36px}
 #faceSize{display:none}
 body.headMode #faceSize{display:block}
-#health{display:none}
-body.headMode #health:not(:empty){display:block;color:#83ebcf;font-size:12px;text-align:center}
+#statusBar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;padding:6px 8px;border-radius:9px;background:#19313d;font-size:12px;line-height:17px}
+#modeLabel{color:#83ebcf}
+#modeLabel[data-alert=true]{color:#ffbc75}
+#health{color:#ecf7fc}
+@media(max-height:340px){#statusBar{padding:2px 5px}}
 </style>
 <header><strong>雙鏡頭</strong><button id="faceSize">放大臉部</button><button id="headBtn">頭動</button><button class="lensButton" id="rearBtn">後鏡頭</button><button class="lensButton" id="frontBtn">前鏡頭</button></header>
+<div id="statusBar" role="status"><strong id="modeLabel">正在載入</strong><span id="health">等待 App 回應</span></div>
 <div id="stage">
  <span>選擇鏡頭來預覽</span>
  <div class="lens" id="rear">後鏡頭<i></i></div>
  <div class="lens" id="front">前鏡頭<i></i></div>
 </div>
-<div id="health"></div>
 <div id="meter"><span id="dot"></span></div>
 <div id="previewStatus"><div id="info" role="status"></div><button id="retry">重試預覽</button></div>
 <nav id="headBar">
@@ -67,7 +70,19 @@ const layouts = {
 }
 let boxes, mode, topLens, allowed=false, pending=false, busy=false, dirty=false
 const on = {rear:true,front:true}
+function statusBar(label,detail,alert=false){
+  $('modeLabel').textContent=label
+  $('modeLabel').dataset.alert=String(alert)
+  $('health').textContent=detail
+}
+function idleStatus(){
+  if(inHead) return
+  if(!bridge?.camera) statusBar('網頁預覽','未連接 DockLab · 無法偵測鼻尖或支架',true)
+  else statusBar('頭動未開啟',!allowed?'鏡頭未授權 · 請開啟「鏡頭」':
+    !on.front?'前鏡頭已關閉':'開啟「允許頭控」後按「頭動」查看鼻尖與支架')
+}
 function hint(){
+  idleStatus()
   info.textContent = !bridge?.camera ? '配置預覽模式 · 請用 DockLab 開啟相機' :
     !allowed ? '請開啟上方「鏡頭」權限' : '拖曳移動 · 拉右下角縮放 · 點選置頂'
 }
@@ -122,7 +137,9 @@ async function sendLayout(){
   try{
     const mask=await bridge.camera.postMessage(layout)
     if(id!==revision) return
+    const newlyAllowed=!allowed
     allowed=true
+    if(newlyAllowed) idleStatus()
     if(!inHead && (!accepted || !mask)) {
       info.textContent=mask?'App 已收到預覽要求 · 可拖曳調整位置':'鏡頭已關閉，請選擇上方鏡頭'
     }
@@ -204,7 +221,11 @@ $('swap').onclick=()=>{boxes.reverse();topLens=topLens==='rear'?'front':'rear';r
 let inHead=false, pollTimer, epoch=0, lastHead, actionError=''
 function showHead(state){
   lastHead=state
-  $('health').textContent=state.health || ('鼻尖 '+(state.detected?'正常':'等待')+' · 支架 版本未提供 · 網頁 正常')
+  const dock=state.connected===false?'未連接':state.connected?'已連接':'版本未提供'
+  const label=state.armed?(state.error?'頭控暫停':state.edge?'頭控限速':'頭控中'):
+    state.error?'頭控已停止':state.previewOnly?'試用中':!state.detected?'等待臉部':'頭控待命'
+  statusBar(label,state.health || ('鼻尖 '+(state.detected?'正常':'等待')+' · 支架 '+dock+' · 網頁 正常'),
+    !!state.error || !!state.edge || !state.detected)
   const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
       !state.detected ? '請讓一張臉完整入鏡' :
       state.edge ? (state.armed?'左右空間較小，已限制速度。':'請在頭部左右留出空間。') :
@@ -239,15 +260,28 @@ function leaveHead(){
   $('headBtn').setAttribute('aria-pressed',false)
   preset('pip');hint();schedule()
 }
+async function requestHead(command){
+  const id=epoch
+  const timer=setTimeout(()=>{
+    if(id===epoch) statusBar('狀態未知','App 回報延遲 · 請確認支架是否停穩',true)
+  },900)
+  try{return await bridge.head.postMessage(command)}
+  finally{clearTimeout(timer)}
+}
+function headFailure(error){
+  const message=error?.message || String(error || '請重新開啟頭動')
+  statusBar('頭動中斷',message,true)
+  info.textContent=message
+}
 async function pollHead(id){
   if(id!==epoch || !inHead) return
   try{
-    const state=await bridge.head.postMessage('status')
+    const state=await requestHead('status')
     if(id!==epoch) return
-    if(!state.running){leaveHead();info.textContent=state.error||'頭動已停止，請重新開啟';return}
+    if(!state.running){leaveHead();headFailure(state.error);return}
     showHead(state)
     pollTimer=setTimeout(()=>pollHead(id),120)
-  }catch(e){if(id===epoch){leaveHead();info.textContent=e.message}}
+  }catch(e){if(id===epoch){leaveHead();headFailure(e)}}
 }
 $('headBtn').onclick=async()=>{
   if(!bridge?.head){info.textContent='請用已更新的 DockLab App 開啟，Safari 無法連接雲台。';return}
@@ -259,7 +293,8 @@ $('headBtn').onclick=async()=>{
   }
   $('headBtn').disabled=true
   try{
-    const state=await bridge.head.postMessage('start')
+    statusBar('啟動頭動','等待 App 回應')
+    const state=await requestHead('start')
     inHead=true
     actionError=''
     document.body.classList.add('headMode')
@@ -270,7 +305,7 @@ $('headBtn').onclick=async()=>{
     faceSize(false)
     showHead(state)
     pollHead(++epoch)
-  }catch(e){info.textContent=e.message}
+  }catch(e){headFailure(e)}
   finally{$('headBtn').disabled=false}
 }
 async function action(cmd){
@@ -278,7 +313,7 @@ async function action(cmd){
   clearTimeout(pollTimer)
   actionError=''
   try{
-    const state=await bridge.head.postMessage(cmd)
+    const state=await requestHead(cmd)
     if(id===epoch) showHead(state)
   }catch(e){
     if(id===epoch){actionError=e.message||String(e);info.textContent=actionError}
