@@ -43,6 +43,7 @@ body.headMode #info{min-height:36px}
 <div id="info" role="status"></div>
 <nav id="headBar">
  <button id="calibrate">開始校正</button>
+ <button id="reverse">反轉左右</button>
  <button id="arm" disabled>啟用頭控</button>
 </nav>
 <nav id="presets">
@@ -171,6 +172,8 @@ function showHead(state){
   $('dot').style.left=(50+46*limit(state.direction,-1,1))+'%'
   $('meter').style.background=ready?'':'linear-gradient(to right,#83ebcf '+pct+'%,#224755 '+pct+'%)'
   $('calibrate').textContent=state.stage==='開始校正'?'開始校正':'重新校正'
+  $('reverse').setAttribute('aria-pressed',!!state.reversed)
+  $('reverse').textContent=state.reversed?'左右已反轉':'反轉左右'
   $('arm').dataset.armed=String(state.armed)
   $('arm').textContent=state.armed?'停止頭控':state.manualNeeded?'切換手動':'啟用頭控'
   $('arm').disabled=!state.armed && !state.manualNeeded && (!ready || !state.detected)
@@ -233,6 +236,7 @@ async function action(cmd){
   }finally{if(id===epoch) pollHead(id)}
 }
 $('calibrate').onclick=()=>action('calibrate')
+$('reverse').onclick=()=>action('reverse')
 $('arm').onclick=()=>action(lastHead.armed?'stop':lastHead.manualNeeded?'manual':'arm')
 preset('stack');hint()
 </script>
