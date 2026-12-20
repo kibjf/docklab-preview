@@ -20,43 +20,20 @@ button[aria-pressed=true]{background:#83ebcf;color:#0a3229}
 .lens i:after{content:"";position:absolute;bottom:6px;right:6px;width:13px;height:13px;border:solid #83ebcf;border-width:0 3px 3px 0;border-radius:0 0 6px}
 #previewStatus{display:flex;align-items:center;gap:6px}
 #retry{flex:none;font-size:12px;padding:7px 9px}
-body.headMode #retry{display:none}
 #info{flex:1;font-size:13px;color:#b1cdd8;line-height:18px;min-height:18px}
-#dock{display:none}body.docking #dock{display:flex}body.docking #presets{display:none}
 @media(max-height:340px){body{padding:4px;gap:3px}button,header button{padding:5px}#info{font-size:11px}}
-#headBar,#meter{display:none}
-body.headMode #headBar{display:flex}
-body.headMode #presets,body.headMode #dock,body.headMode header button:not(#headBtn){display:none}
-body.headMode #stage{pointer-events:none}
-body.headMode #meter{display:block;position:relative;height:16px;margin:0 12px;background:linear-gradient(90deg,#224755 49.7%,#fff 50%,#224755 50.3%);border-radius:10px}
-#dot{position:absolute;top:1px;left:50%;width:14px;height:14px;border-radius:50%;background:#83ebcf;transform:translateX(-50%)}
-#headBar button{padding-inline:6px}
-#arm{background:#83ebcf;color:#09232a}
-#arm[data-armed=true]{background:#b42535;color:white}
 button:disabled{opacity:.45}
-body.headMode #info{min-height:36px}
 </style>
-<header><strong>雙鏡頭</strong><button id="headBtn">頭動</button><button id="rearBtn">後鏡頭</button><button id="frontBtn">前鏡頭</button></header>
+<header><strong>雙鏡頭</strong><button id="rearBtn">後鏡頭</button><button id="frontBtn">前鏡頭</button></header>
 <div id="stage">
  <span>選擇鏡頭來預覽</span>
  <div class="lens" id="rear">後鏡頭<i></i></div>
  <div class="lens" id="front">前鏡頭<i></i></div>
 </div>
-<div id="meter"><span id="dot"></span></div>
 <div id="previewStatus"><div id="info" role="status"></div><button id="retry">重試預覽</button></div>
-<nav id="headBar">
- <button id="calibrate">開始校正</button>
- <button id="reverse">反轉左右</button>
- <button id="arm" disabled>啟用頭控</button>
-</nav>
 <nav id="presets">
  <button data-mode="stack">上下</button><button data-mode="side">左右</button>
  <button data-mode="pip">子母</button><button id="swap">互換</button>
- <button id="tools">雲台</button>
-</nav>
-<nav id="dock">
- <button id="back">配置</button><button value="status">狀態</button><button value="auto">追蹤</button>
- <button value="manual">手動</button><button value="left">左轉</button><button value="right">右轉</button>
 </nav>
 <script>
 const $ = id => document.getElementById(id)
@@ -125,7 +102,7 @@ async function sendLayout(){
     const mask=await bridge.camera.postMessage(layout)
     if(id!==revision) return
     allowed=true
-    if(!inHead && (!accepted || !mask)) {
+    if(!accepted || !mask) {
       info.textContent=mask?'App 已收到預覽要求 · 可拖曳調整位置':'鏡頭已關閉，請選擇上方鏡頭'
     }
     accepted=!!mask
@@ -143,7 +120,6 @@ function syncPreview(granted){
   dirty=false
   accepted=false
   allowed=granted
-  if(!allowed && inHead) leaveHead()
   hint()
   if(allowed && bridge?.camera) sendLayout()
 }
@@ -151,7 +127,7 @@ window.addEventListener('cameraPermission',e=>syncPreview(!!e.detail))
 window.addEventListener('pageshow',()=>{if(allowed) syncPreview(true)})
 $('retry').onclick=async()=>{
   if(!bridge?.camera){hint();return}
-  if(busy || inHead) return
+  if(busy) return
   const id=revision
   info.textContent='正在向 App 要求預覽…'
   $('retry').disabled=true
@@ -203,100 +179,6 @@ names.forEach((name,i)=>{
 })
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>preset(b.dataset.mode))
 $('swap').onclick=()=>{boxes.reverse();topLens=topLens==='rear'?'front':'rear';render()}
-$('tools').onclick=()=>{document.body.classList.add('docking');info.textContent='轉動前請先選擇手動模式'}
-$('back').onclick=()=>{document.body.classList.remove('docking');hint()}
-document.querySelectorAll('#dock [value]').forEach(b=>b.onclick=async()=>{
-  if(!bridge?.dock){info.textContent='請用 DockLab 開啟';return}
-  try{
-    const s=await bridge.dock.postMessage(b.value)
-    info.textContent=(s.connected?(s.tracking?'系統追蹤':'手動模式'):'尚未連接雲台')+' · '+(s.model||'未載入模型')
-  }catch(e){info.textContent=e.message}
-})
-let inHead=false, pollTimer, epoch=0, lastHead, feedbackUntil=0
-function showHead(state){
-  lastHead=state
-  const ready=state.stage==='完成'
-  const instructions={
-    '開始校正':'正對前鏡頭，再按「開始校正」。',
-    '中央':'正對手機，保持頭部穩定',
-    '左側':'向自己的左側轉頭約 20°，保持不動',
-    '右側':'向自己的右側轉頭約 20°，保持不動',
-    '完成':state.armed?(state.aim?'先回正，再左右轉頭瞄準。回正時鏡頭回到起始角度。':'請更新 DockLab 以使用連續瞄準。'):'已校正 · 左右轉頭測試光點。開啟雲台權限可啟用頭控。'
-  }
-  const pct=Math.round(100*state.progress)
-  if(Date.now()>feedbackUntil){
-    info.textContent=state.error || (!state.detected?'請讓一張臉完整入鏡':instructions[state.stage]+(pct?' · '+pct+'%':''))
-  }
-  $('dot').hidden=!ready || !state.detected
-  $('dot').style.left=(50+46*limit(state.direction,-1,1))+'%'
-  $('meter').style.background=ready?'':'linear-gradient(to right,#83ebcf '+pct+'%,#224755 '+pct+'%)'
-  $('calibrate').textContent=state.stage==='開始校正'?'開始校正':'重新校正'
-  $('reverse').setAttribute('aria-pressed',!!state.reversed)
-  $('reverse').textContent=state.reversed?'左右已反轉':'反轉左右'
-  $('arm').dataset.armed=String(state.armed)
-  $('arm').textContent=state.armed?'停止頭控':state.manualNeeded?'切換手動':'啟用頭控'
-  $('arm').disabled=!state.armed && !state.manualNeeded && (!ready || !state.detected)
-}
-function leaveHead(){
-  epoch++
-  inHead=false
-  clearTimeout(pollTimer)
-  document.body.classList.remove('headMode')
-  $('headBtn').textContent='頭動'
-  $('headBtn').setAttribute('aria-pressed',false)
-  hint();schedule()
-}
-async function pollHead(id){
-  if(id!==epoch || !inHead) return
-  try{
-    const state=await bridge.head.postMessage('status')
-    if(id!==epoch) return
-    if(!state.running){leaveHead();info.textContent='頭動已停止，請重新開啟';return}
-    showHead(state)
-    pollTimer=setTimeout(()=>pollHead(id),120)
-  }catch(e){if(id===epoch){leaveHead();info.textContent=e.message}}
-}
-$('headBtn').onclick=async()=>{
-  if(!bridge?.head){info.textContent='請用已更新的 DockLab App 開啟，Safari 無法連接雲台。';return}
-  if(!allowed || !on.front){info.textContent='請先開啟鏡頭權限與前鏡頭';return}
-  if(inHead){
-    leaveHead()
-    await bridge.head.postMessage('close').catch(()=>{})
-    return
-  }
-  $('headBtn').disabled=true
-  try{
-    const state=await bridge.head.postMessage('start')
-    inHead=true
-    feedbackUntil=0
-    document.body.classList.remove('docking')
-    document.body.classList.add('headMode')
-    $('headBtn').textContent='退出頭動'
-    $('headBtn').setAttribute('aria-pressed',true)
-    on.rear=true
-    preset('pip')
-    showHead(state)
-    pollHead(++epoch)
-  }catch(e){info.textContent=e.message}
-  finally{$('headBtn').disabled=false}
-}
-async function action(cmd){
-  const id=++epoch
-  clearTimeout(pollTimer)
-  feedbackUntil=0
-  try{
-    if(cmd==='manual') await bridge.dock.postMessage('manual')
-    else {
-      const state=await bridge.head.postMessage(cmd)
-      if(id===epoch) showHead(state)
-    }
-  }catch(e){
-    if(id===epoch){feedbackUntil=Date.now()+2400;info.textContent=e.message}
-  }finally{if(id===epoch) pollHead(id)}
-}
-$('calibrate').onclick=()=>action('calibrate')
-$('reverse').onclick=()=>action('reverse')
-$('arm').onclick=()=>action(lastHead.armed?'stop':lastHead.manualNeeded?'manual':'arm')
 preset('stack');hint()
 </script>
 </html>
