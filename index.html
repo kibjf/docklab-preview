@@ -18,7 +18,10 @@ button[aria-pressed=true]{background:#83ebcf;color:#0a3229}
 .lens[hidden]{display:none}
 .lens i{position:absolute;bottom:0;right:0;width:36px;height:36px;cursor:nwse-resize}
 .lens i:after{content:"";position:absolute;bottom:6px;right:6px;width:13px;height:13px;border:solid #83ebcf;border-width:0 3px 3px 0;border-radius:0 0 6px}
-#info{font-size:13px;color:#b1cdd8;line-height:18px;min-height:18px}
+#previewStatus{display:flex;align-items:center;gap:6px}
+#retry{flex:none;font-size:12px;padding:7px 9px}
+body.headMode #retry{display:none}
+#info{flex:1;font-size:13px;color:#b1cdd8;line-height:18px;min-height:18px}
 #dock{display:none}body.docking #dock{display:flex}body.docking #presets{display:none}
 @media(max-height:340px){body{padding:4px;gap:3px}button,header button{padding:5px}#info{font-size:11px}}
 #headBar,#meter{display:none}
@@ -40,7 +43,7 @@ body.headMode #info{min-height:36px}
  <div class="lens" id="front">前鏡頭<i></i></div>
 </div>
 <div id="meter"><span id="dot"></span></div>
-<div id="info" role="status"></div>
+<div id="previewStatus"><div id="info" role="status"></div><button id="retry">重試預覽</button></div>
 <nav id="headBar">
  <button id="calibrate">開始校正</button>
  <button id="reverse">反轉左右</button>
@@ -87,31 +90,87 @@ function render(){
   document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',mode===b.dataset.mode))
   schedule()
 }
+let revision=0, queued=0, accepted=false
 function schedule(){
   if(!allowed || !bridge?.camera) return
   if(busy){dirty=true;return}
   if(pending) return
   pending=true
-  requestAnimationFrame(sendLayout)
+  const ticket=++queued
+  const run=()=>{
+    if(ticket!==queued || !pending) return
+    pending=false
+    if(allowed) sendLayout()
+  }
+  requestAnimationFrame(run)
+  window.setTimeout(run,120)
 }
 async function sendLayout(){
-  pending=false
-  if(!allowed) return
+  if(busy){dirty=true;return}
+  const id=revision
   const layout={top:topLens}
   for(const name of names){
     if(!on[name]) continue
     const r=$(name).getBoundingClientRect()
-    if(r.width<12 || r.height<12) continue
+    if(r.width<12 || r.height<12 || !innerWidth || !innerHeight){
+      info.textContent='等待預覽區域就緒，請按重試預覽'
+      return
+    }
     const pad=Math.min(6,r.width/10,r.height/10)
     layout[name]={x:(r.left+pad)/innerWidth,y:(r.top+pad)/innerHeight,
       w:(r.width-2*pad)/innerWidth,h:(r.height-2*pad)/innerHeight}
   }
   busy=true
-  try{await bridge.camera.postMessage(layout)}
-  catch(e){info.textContent=e.message}
-  finally{busy=false;if(dirty){dirty=false;schedule()}}
+  try{
+    const mask=await bridge.camera.postMessage(layout)
+    if(id!==revision) return
+    allowed=true
+    if(!inHead && (!accepted || !mask)) {
+      info.textContent=mask?'App 已收到預覽要求 · 可拖曳調整位置':'鏡頭已關閉，請選擇上方鏡頭'
+    }
+    accepted=!!mask
+  }catch(e){
+    if(id===revision) info.textContent=e.message||String(e)
+  }finally{
+    busy=false
+    if(dirty){dirty=false;schedule()}
+  }
 }
-window.addEventListener('cameraPermission',e=>{allowed=e.detail;if(!allowed && inHead) leaveHead();hint();schedule()})
+function syncPreview(granted){
+  revision++
+  queued++
+  pending=false
+  dirty=false
+  accepted=false
+  allowed=granted
+  if(!allowed && inHead) leaveHead()
+  hint()
+  if(allowed && bridge?.camera) sendLayout()
+}
+window.addEventListener('cameraPermission',e=>syncPreview(!!e.detail))
+window.addEventListener('pageshow',()=>{if(allowed) syncPreview(true)})
+$('retry').onclick=async()=>{
+  if(!bridge?.camera){hint();return}
+  if(busy || inHead) return
+  const id=revision
+  info.textContent='正在向 App 要求預覽…'
+  $('retry').disabled=true
+  try{
+    if(accepted){
+      busy=true
+      await bridge.camera.postMessage({})
+      await new Promise(resolve=>window.setTimeout(resolve,200))
+      busy=false
+      dirty=false
+    }
+    if(id!==revision) return
+    if(!on.front && !on.rear){on.front=on.rear=true;render()}
+    accepted=false
+    // The native handler always checks the app toggle and OS camera permission.
+    await sendLayout()
+  }catch(e){info.textContent=e.message||String(e)}
+  finally{busy=false;$('retry').disabled=false}
+}
 new ResizeObserver(schedule).observe(stage)
 window.addEventListener('resize',schedule)
 const limit=(v,min,max)=>Math.max(min,Math.min(max,v))
