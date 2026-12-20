@@ -201,26 +201,25 @@ names.forEach((name,i)=>{
 })
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>preset(b.dataset.mode))
 $('swap').onclick=()=>{boxes.reverse();topLens=topLens==='rear'?'front':'rear';render()}
-let inHead=false, pollTimer, epoch=0, lastHead, feedbackUntil=0
+let inHead=false, pollTimer, epoch=0, lastHead, actionError=''
 function showHead(state){
   lastHead=state
-  $('health').textContent=state.health || ''
-  if(Date.now()>feedbackUntil){
-    const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
+  $('health').textContent=state.health || ('鼻尖 '+(state.detected?'正常':'等待')+' · 支架 版本未提供 · 網頁 正常')
+  const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
       !state.detected ? '請讓一張臉完整入鏡' :
       state.edge ? (state.armed?'靠近邊緣，正在減速。請回到中央。':'請往畫面中央移動，讓頭部四周留出空間。') :
       state.armed ? '左右轉頭控制加速度，鼻尖回到白線時鏡頭回正。' :
       '黃點是鼻尖，白線是臉部中心。正對鏡頭即可啟用。'
-    info.textContent=state.error || hint
-  }
+  info.textContent=state.error || actionError || state.blocked ||
+    (state.previewOnly?'頭控試用中 · 左右轉頭移動準星，接上支架後請重新啟用。':hint)
   $('dot').hidden=!state.direct || !state.detected
   $('dot').style.left=(50+46*limit(state.direction,-1,1))+'%'
   $('dot').style.background=state.edge?'#ffad55':'#83ebcf'
   $('reverse').setAttribute('aria-pressed',!!state.reversed)
   $('reverse').textContent=state.reversed?'左右已反轉':'反轉左右'
   $('arm').dataset.armed=String(state.armed)
-  $('arm').textContent=state.armed?'停止頭控':'啟用頭控'
-  $('arm').disabled=!state.armed && (!state.direct || !state.safe || !state.detected)
+  $('arm').textContent=state.armed?'停止頭控':state.previewOnly?'結束試用':state.connected===false?'試用頭控':'啟用頭控'
+  $('arm').disabled=!state.armed && !state.previewOnly && (!state.direct || !state.detected || (state.connected!==false && !state.safe))
 }
 function faceSize(large){
   boxes[1]=large ? [.36,.07,.63,.92] : [...layouts.pip[1]]
@@ -261,7 +260,7 @@ $('headBtn').onclick=async()=>{
   try{
     const state=await bridge.head.postMessage('start')
     inHead=true
-    feedbackUntil=0
+    actionError=''
     document.body.classList.add('headMode')
     $('headBtn').textContent='退出頭動'
     $('headBtn').setAttribute('aria-pressed',true)
@@ -276,16 +275,16 @@ $('headBtn').onclick=async()=>{
 async function action(cmd){
   const id=++epoch
   clearTimeout(pollTimer)
-  feedbackUntil=0
+  actionError=''
   try{
     const state=await bridge.head.postMessage(cmd)
     if(id===epoch) showHead(state)
   }catch(e){
-    if(id===epoch){feedbackUntil=Date.now()+2400;info.textContent=e.message}
+    if(id===epoch){actionError=e.message||String(e);info.textContent=actionError}
   }finally{if(id===epoch) pollHead(id)}
 }
 $('reverse').onclick=()=>action('reverse')
-$('arm').onclick=()=>action(lastHead.armed?'stop':'arm')
+$('arm').onclick=()=>action(lastHead.armed || lastHead.previewOnly?'stop':lastHead.connected===false?'preview':'arm')
 preset('pip');hint()
 </script>
 </html>
