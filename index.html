@@ -46,7 +46,6 @@ body.headMode #faceSize{display:block}
 <div id="meter"><span id="dot"></span></div>
 <div id="previewStatus"><div id="info" role="status"></div><button id="retry">重試預覽</button></div>
 <nav id="headBar">
- <button id="calibrate">開始校正</button>
  <button id="reverse">反轉左右</button>
  <button id="arm" disabled>啟用頭控</button>
 </nav>
@@ -202,36 +201,22 @@ $('swap').onclick=()=>{boxes.reverse();topLens=topLens==='rear'?'front':'rear';r
 let inHead=false, pollTimer, epoch=0, lastHead, feedbackUntil=0
 function showHead(state){
   lastHead=state
-  const ready=state.stage==='完成'
-  const instructions={
-    '開始校正':'正對前鏡頭，再按「開始校正」。',
-    '中央':'正對手機，保持頭部穩定',
-    '左側':'向自己的左側轉頭約 20°，保持不動',
-    '右側':'向自己的右側轉頭約 20°，保持不動',
-    '完成':state.armed?(state.aim?'先回正，再左右轉頭瞄準。回正時鏡頭回到起始角度。':'請更新 DockLab 以使用連續瞄準。'):'已校正 · 左右轉頭測試光點。確認方向後可啟用頭控。'
-  }
-  if(state.nose){
-    Object.assign(instructions,{
-      '開始校正':'黃點是鼻尖，請正對前鏡頭再開始校正。',
-      '中央':'正對手機，保持鼻尖在中央。',
-      '左側':'把頭向左平移一小段，讓黃點離開中心線後停穩。',
-      '右側':'把頭移到中心線右側，保持鼻尖位置穩定。',
-      '完成':state.armed?'鼻尖移回虛線，鏡頭回正。左右平移即可瞄準。':'試著左右移動鼻尖，確認光點方向後再啟用頭控。'
-    })
-  }
-  const pct=Math.round(100*state.progress)
   if(Date.now()>feedbackUntil){
-    info.textContent=state.error || (!state.detected?'請讓一張臉完整入鏡':instructions[state.stage]+(pct?' · '+pct+'%':''))
+    const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
+      !state.detected ? '請讓一張臉完整入鏡' :
+      state.edge ? (state.armed?'靠近邊緣，正在減速。請回到中央。':'請往畫面中央移動，讓頭部四周留出空間。') :
+      state.armed ? '左右轉頭控制加速度，鼻尖回到白線時鏡頭回正。' :
+      '黃點是鼻尖，白線是臉部中心。正對鏡頭即可啟用。'
+    info.textContent=state.error || hint
   }
-  $('dot').hidden=!ready || !state.detected
+  $('dot').hidden=!state.direct || !state.detected
   $('dot').style.left=(50+46*limit(state.direction,-1,1))+'%'
-  $('meter').style.background=ready?'':'linear-gradient(to right,#83ebcf '+pct+'%,#224755 '+pct+'%)'
-  $('calibrate').textContent=state.stage==='開始校正'?'開始校正':'重新校正'
+  $('dot').style.background=state.edge?'#ffad55':'#83ebcf'
   $('reverse').setAttribute('aria-pressed',!!state.reversed)
   $('reverse').textContent=state.reversed?'左右已反轉':'反轉左右'
   $('arm').dataset.armed=String(state.armed)
   $('arm').textContent=state.armed?'停止頭控':'啟用頭控'
-  $('arm').disabled=!state.armed && (!ready || !state.detected)
+  $('arm').disabled=!state.armed && (!state.direct || !state.safe || !state.detected)
 }
 function faceSize(large){
   boxes[1]=large ? [.36,.07,.63,.92] : [...layouts.pip[1]]
@@ -295,7 +280,6 @@ async function action(cmd){
     if(id===epoch){feedbackUntil=Date.now()+2400;info.textContent=e.message}
   }finally{if(id===epoch) pollHead(id)}
 }
-$('calibrate').onclick=()=>action('calibrate')
 $('reverse').onclick=()=>action('reverse')
 $('arm').onclick=()=>action(lastHead.armed?'stop':'arm')
 preset('pip');hint()
