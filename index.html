@@ -36,6 +36,8 @@ button:disabled{opacity:.45}
 body.headMode #info{min-height:36px}
 #faceSize{display:none}
 body.headMode #faceSize{display:block}
+#health{display:none}
+body.headMode #health:not(:empty){display:block;color:#83ebcf;font-size:12px;text-align:center}
 </style>
 <header><strong>雙鏡頭</strong><button id="faceSize">放大臉部</button><button id="headBtn">頭動</button><button class="lensButton" id="rearBtn">後鏡頭</button><button class="lensButton" id="frontBtn">前鏡頭</button></header>
 <div id="stage">
@@ -43,6 +45,7 @@ body.headMode #faceSize{display:block}
  <div class="lens" id="rear">後鏡頭<i></i></div>
  <div class="lens" id="front">前鏡頭<i></i></div>
 </div>
+<div id="health"></div>
 <div id="meter"><span id="dot"></span></div>
 <div id="previewStatus"><div id="info" role="status"></div><button id="retry">重試預覽</button></div>
 <nav id="headBar">
@@ -201,6 +204,7 @@ $('swap').onclick=()=>{boxes.reverse();topLens=topLens==='rear'?'front':'rear';r
 let inHead=false, pollTimer, epoch=0, lastHead, feedbackUntil=0
 function showHead(state){
   lastHead=state
+  $('health').textContent=state.health || ''
   if(Date.now()>feedbackUntil){
     const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
       !state.detected ? '請讓一張臉完整入鏡' :
@@ -240,7 +244,7 @@ async function pollHead(id){
   try{
     const state=await bridge.head.postMessage('status')
     if(id!==epoch) return
-    if(!state.running){leaveHead();info.textContent='頭動已停止，請重新開啟';return}
+    if(!state.running){leaveHead();info.textContent=state.error||'頭動已停止，請重新開啟';return}
     showHead(state)
     pollTimer=setTimeout(()=>pollHead(id),120)
   }catch(e){if(id===epoch){leaveHead();info.textContent=e.message}}
