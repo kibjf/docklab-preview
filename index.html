@@ -207,7 +207,8 @@ function showHead(state){
   $('health').textContent=state.health || ('鼻尖 '+(state.detected?'正常':'等待')+' · 支架 版本未提供 · 網頁 正常')
   const hint=!state.direct ? '請先更新 DockLab App，才能使用免校正頭控。' :
       !state.detected ? '請讓一張臉完整入鏡' :
-      state.edge ? (state.armed?'靠近邊緣，正在減速。請回到中央。':'請往畫面中央移動，讓頭部四周留出空間。') :
+      state.edge ? (state.armed?'左右空間較小，已限制速度。':'請在頭部左右留出空間。') :
+      state.vertical ? '上下空間較少，可調整手機高度。左右控制仍可使用。' :
       state.armed ? '左右轉頭控制加速度，鼻尖回到白線時鏡頭回正。' :
       '黃點是鼻尖，白線是臉部中心。正對鏡頭即可啟用。'
   info.textContent=state.error || actionError || state.blocked ||
